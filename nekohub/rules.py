@@ -142,13 +142,16 @@ class RuleEngine:
 
     # ---- 服务探测（M2）----
     def evaluate_probes(self, flush: bool = True) -> List[Dict]:
-        if not self.probes:
-            return []
         conn = self._conn()
         try:
+            probes = conn.execute(
+                "SELECT id, name FROM probes WHERE enabled=1 ORDER BY id"
+            ).fetchall()
+            if not probes:
+                return []
             fired: List[Dict] = []
             current = time.time()
-            for probe in self.probes:
+            for probe in probes:
                 rows = conn.execute(
                     "SELECT ts, ok, latency_ms FROM probe_samples WHERE probe_id=? AND ts>=? ORDER BY ts",
                     (probe["id"], current - 120),

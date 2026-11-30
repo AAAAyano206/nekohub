@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.2.0 — 2026-11-30
+
+M2：服务探测与延迟。
+
+- `probes` / `probe_samples` 两张表，按间隔探测 HTTP 服务
+- 记录状态码、延迟、失败原因；控制台扫描与样本
+- 探测失败（最近 2 分钟全挂）或延迟持续偏高（> 500 ms）会进告警
+- CLI：`neko probe add/ls/toggle/rm/once`
+- API：`/api/v1/probes` 与 toggle/delete
+
 ## v0.1.0 — 2026-11-30
 
 第一个版本（M1）。

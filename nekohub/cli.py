@@ -294,6 +294,22 @@ def build_parser() -> argparse.ArgumentParser:
     token = sub.add_parser("token", help="打印访问 token")
     token.set_defaults(func=cmd_token)
 
+    probe = sub.add_parser("probe", help="服务探测")
+    psub = probe.add_subparsers(dest="action", required=True)
+    p_add = psub.add_parser("add")
+    p_add.add_argument("--name", required=True)
+    p_add.add_argument("--url", required=True)
+    p_add.add_argument("--interval", type=int, default=30)
+    p_add.add_argument("--timeout", type=int, default=5)
+    p_add.add_argument("--expect-status", type=int)
+    p_ls = psub.add_parser("ls")
+    p_toggle = psub.add_parser("toggle")
+    p_toggle.add_argument("--id", type=int, required=True)
+    p_rm = psub.add_parser("rm")
+    p_rm.add_argument("--id", type=int, required=True)
+    p_run = psub.add_parser("once", help="手动跑一轮探测")
+    probe.set_defaults(func=cmd_probe)
+
     version = sub.add_parser("version", help="打印版本")
     version.set_defaults(func=cmd_version)
 
@@ -312,3 +328,53 @@ def main(argv: Optional[List[str]] = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+# ---- probes ----
+def cmd_probe(args) -> int:
+    conf = open_home(args.data_dir)
+    conn = _conn(conf)
+    try:
+        if args.action == "add":
+            from .probes import add_probe
+
+            try:
+                item = add_probe(
+                    conf.db_path, args.name, args.url, args.interval, args.timeout,
+                    "GET", args.expect_status,
+                )
+            except ValueError as exc:
+                raise NekoError(str(exc))
+            print(f"探测器 #{item['id']} 加好了喵：{args.name} → {args.url}")
+        elif args.action == "ls":
+            rows = conn.execute("SELECT * FROM probes ORDER BY id").fetchall()
+            if not rows:
+                print("还没有探测器喵。")
+                return 0
+            print(f"{'ID':>3}  {'名字':<16} {'地址':<40} {'间隔':>4}  状态")
+            for row in rows:
+                print(
+                    f"{row['id']:>3}  {row['name']:<16} {row['url']:<40} "
+                    f"{row['interval_seconds']:>4}s  {'启用' if row['enabled'] else '停用'}"
+                )
+        elif args.action == "toggle":
+            row = conn.execute("SELECT enabled FROM probes WHERE id=?", (args.id,)).fetchone()
+            if not row:
+                raise NekoError(f"探测器 #{args.id} 不存在")
+            conn.execute("UPDATE probes SET enabled=? WHERE id=?", (0 if row["enabled"] else 1, args.id))
+            print(f"探测器 #{args.id} 已{'停用' if row['enabled'] else '启用'}")
+        elif args.action == "rm":
+            cursor = conn.execute("DELETE FROM probes WHERE id=?", (args.id,))
+            if cursor.rowcount == 0:
+                raise NekoError(f"探测器 #{args.id} 不存在")
+            conn.execute("DELETE FROM probe_samples WHERE probe_id=?", (args.id,))
+            print(f"探测器 #{args.id} 删了喵。")
+        elif args.action == "once":
+            from .probes import ProbeRunner
+
+            runner = ProbeRunner(conf.db_path, conf.probe_interval)
+            count = runner.run_once()
+            print(f"跑完一轮，探测了 {count} 个服务喵。")
+    finally:
+        conn.close()
+    return 0

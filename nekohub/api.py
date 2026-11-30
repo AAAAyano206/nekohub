@@ -14,6 +14,7 @@ from .config import Config
 from .db import connect, migrate, now
 from .errors import BadRequest, NekoError, NotFound
 from .rules import RuleEngine, add_rule
+from . import __version__
 from .collectors import Collector, human_duration, human_size
 
 MIME = {"html": "text/html; charset=utf-8", "json": "application/json; charset=utf-8"}
@@ -74,6 +75,20 @@ class App:
                 "SELECT id, rule_name, message, fired_at FROM alerts WHERE acked=0 "
                 "ORDER BY id DESC LIMIT 5"
             ).fetchall()
+            probes = []
+            for row in conn.execute("SELECT id, name, url, enabled FROM probes ORDER BY id").fetchall():
+                last = conn.execute(
+                    "SELECT ts, ok, latency_ms, status, error FROM probe_samples "
+                    "WHERE probe_id=? ORDER BY ts DESC LIMIT 1",
+                    (row["id"],),
+                ).fetchone()
+                probes.append({
+                    "id": row["id"],
+                    "name": row["name"],
+                    "url": row["url"],
+                    "enabled": bool(row["enabled"]),
+                    "last": dict(last) if last else None,
+                })
         finally:
             conn.close()
         return {
@@ -86,6 +101,7 @@ class App:
             "rules": enabled_rules,
             "alerts": alert_count,
             "recent_alerts": [dict(row) for row in recent_alerts],
+            "probes": probes,
             "generated_at": now(),
         }
 
@@ -162,7 +178,7 @@ class Handler(BaseHTTPRequestHandler):
             if not path.startswith("/api/"):
                 raise NotFound("路径不存在喵")
             if path == "/api/v1/health":
-                self._send_json(200, {"ok": True, "service": "nekohub", "version": "0.1.0"})
+                self._send_json(200, {"ok": True, "service": "nekohub", "version": __version__})
                 return
             if not self._token_ok():
                 self._error(401, "unauthorized", "token 不对喵，控制台右上角设置一下")
@@ -221,6 +237,17 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/v1/snapshots":
             self._snapshots(method)
+            return
+        if path == "/api/v1/probes":
+            self._probes(method)
+            return
+        if path.startswith("/api/v1/probes/") and path.endswith("/toggle"):
+            probe_id = path.split("/")[4]
+            self._toggle_probe(int(probe_id))
+            return
+        if path.startswith("/api/v1/probes/") and method == "DELETE":
+            probe_id = path.split("/")[4]
+            self._delete_probe(int(probe_id))
             return
         raise NotFound("这个接口还没有喵")
 
@@ -296,6 +323,74 @@ class Handler(BaseHTTPRequestHandler):
             if cursor.rowcount == 0:
                 raise NotFound("告警不存在")
             self._send_json(200, {"acked": alert_id})
+        finally:
+            conn.close()
+
+    # ---- 服务探测 ----
+    def _probes(self, method: str) -> None:
+        conn = connect(self.app.db_path)
+        try:
+            if method == "GET":
+                rows = conn.execute("SELECT * FROM probes ORDER BY id").fetchall()
+                probes = [dict(row) for row in rows]
+                for probe in probes:
+                    probe["samples"] = [
+                        {
+                            "ts": sample["ts"],
+                            "status": sample["status"],
+                            "ok": bool(sample["ok"]),
+                            "latency_ms": sample["latency_ms"],
+                            "error": sample["error"],
+                        }
+                        for sample in conn.execute(
+                            "SELECT ts, status, ok, latency_ms, error FROM probe_samples "
+                            "WHERE probe_id=? ORDER BY ts DESC LIMIT 20",
+                            (probe["id"],),
+                        ).fetchall()
+                    ][::-1]
+                self._send_json(200, {"probes": probes})
+                return
+            if method == "POST":
+                data = json.loads(self._body() or b"{}")
+                from .probes import add_probe
+
+                try:
+                    item = add_probe(
+                        self.app.db_path,
+                        data.get("name", ""),
+                        data.get("url", ""),
+                        int(data.get("interval_seconds", 30)),
+                        int(data.get("timeout", 5)),
+                        data.get("method", "GET"),
+                        data.get("expect_status"),
+                    )
+                except ValueError as exc:
+                    raise BadRequest(str(exc))
+                self._send_json(201, item)
+                return
+            raise NotFound("方法不对喵")
+        finally:
+            conn.close()
+
+    def _toggle_probe(self, probe_id: int) -> None:
+        conn = connect(self.app.db_path)
+        try:
+            row = conn.execute("SELECT enabled FROM probes WHERE id=?", (probe_id,)).fetchone()
+            if not row:
+                raise NotFound("探测器不存在")
+            conn.execute("UPDATE probes SET enabled=? WHERE id=?", (0 if row["enabled"] else 1, probe_id))
+            self._send_json(200, {"id": probe_id, "enabled": not row["enabled"]})
+        finally:
+            conn.close()
+
+    def _delete_probe(self, probe_id: int) -> None:
+        conn = connect(self.app.db_path)
+        try:
+            cursor = conn.execute("DELETE FROM probes WHERE id=?", (probe_id,))
+            if cursor.rowcount == 0:
+                raise NotFound("探测器不存在")
+            conn.execute("DELETE FROM probe_samples WHERE probe_id=?", (probe_id,))
+            self._send_json(200, {"deleted": probe_id})
         finally:
             conn.close()
 

@@ -63,6 +63,20 @@ neko snapshots                 # 列出快照
 neko token                     # 打印控制台/API 用的 token
 ```
 
+### 服务探测
+
+```bash
+# 每 30 秒探一次本机服务，失败会进告警
+neko probe add --name "本地 API" --url http://127.0.0.1:8080/health
+neko probe ls
+neko probe once              # 立刻手动跑一轮
+neko probe toggle --id 1
+neko probe rm --id 1
+```
+
+探测会记录状态码、延迟和失败原因。某个服务最近 2 分钟全部失败时，规则引擎会发一条
+告警；延迟连续偏高（> 500 ms）也会发。
+
 ### 指标
 
 | 指标 | 含义 | 单位 |
@@ -91,6 +105,9 @@ neko token                     # 打印控制台/API 用的 token
 | GET | `/alerts?limit=50` | 告警列表 |
 | POST | `/alerts/<id>/ack` | 标记已处置 |
 | GET | `/snapshots` / POST `/snapshots` | 快照列表 / 新建 |
+| GET | `/probes` / POST `/probes` | 服务探测列表 / 新建 |
+| POST | `/probes/<id>/toggle` | 停用/启用探测 |
+| DELETE | `/probes/<id>` | 删除探测 |
 
 ## 控制台
 
@@ -102,7 +119,8 @@ neko token                     # 打印控制台/API 用的 token
 nekohub/
 ├── collectors.py   本机指标采集（ps / vm_stat / sysctl / shutil）
 ├── db.py           SQLite schema 与迁移
-├── rules.py        阈值规则引擎（窗口 + 冷却）
+├── rules.py        阈值规则引擎（窗口 + 冷却，含服务探测）
+├── probes.py       服务探测线程（状态码 / 延迟 / 失败原因）
 ├── api.py          标准库 ThreadingHTTPServer + 控制台
 ├── server.py       采集线程 + 规则循环 + HTTP 组装
 └── cli.py          命令行入口
@@ -119,7 +137,7 @@ nekohub/
 ## 路线图
 
 - [x] **M1**：采样、SQLite 存储、阈值规则、快照、控制台
-- [ ] **M2**：服务探测与延迟
+- [x] **M2**：服务探测与延迟
 - [ ] **M3**：告警通道（桌面通知 / webhook）
 - [ ] **M4**：报告、洞察与 MCP，v1.0.0
 

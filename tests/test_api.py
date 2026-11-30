@@ -127,3 +127,27 @@ def test_unknown_api_returns_json_error(server):
         assert body["error"]["code"] == "not_found"
     else:
         raise AssertionError("应该 404")
+
+
+def test_probes_crud(server):
+    srv, _ = server
+    status, created = post_json(
+        base(srv) + "/api/v1/probes",
+        {"name": "本地坏服务", "url": "http://127.0.0.1:1/", "interval_seconds": 30, "timeout": 1},
+    )
+    assert status == 201 and created["id"]
+    status, data = get_json(base(srv) + "/api/v1/probes")
+    probe = next(p for p in data["probes"] if p["id"] == created["id"])
+    assert probe["name"] == "本地坏服务"
+    assert probe["samples"] == []
+    probe_id = created["id"]
+    with urllib.request.urlopen(
+        urllib.request.Request(base(srv) + f"/api/v1/probes/{probe_id}/toggle", method="POST"), timeout=10
+    ) as res:
+        assert res.status == 200
+    with urllib.request.urlopen(
+        urllib.request.Request(base(srv) + f"/api/v1/probes/{probe_id}", method="DELETE"), timeout=10
+    ) as res:
+        assert res.status == 200
+    status, data = get_json(base(srv) + "/api/v1/probes")
+    assert not any(p["id"] == probe_id for p in data["probes"])

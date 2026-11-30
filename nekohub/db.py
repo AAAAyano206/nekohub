@@ -6,7 +6,7 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA_V1 = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -52,6 +52,31 @@ CREATE TABLE IF NOT EXISTS snapshots (
 """
 
 
+SCHEMA_V2 = """
+CREATE TABLE IF NOT EXISTS probes (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    name             TEXT    NOT NULL,
+    url              TEXT    NOT NULL,
+    method           TEXT    NOT NULL DEFAULT 'GET',
+    expect_status    INTEGER,
+    interval_seconds INTEGER NOT NULL DEFAULT 30,
+    timeout          INTEGER NOT NULL DEFAULT 5,
+    enabled          INTEGER NOT NULL DEFAULT 1,
+    created_at       TEXT    NOT NULL
+);
+CREATE TABLE IF NOT EXISTS probe_samples (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    probe_id   INTEGER NOT NULL,
+    ts         REAL    NOT NULL,
+    status     INTEGER,
+    ok         INTEGER NOT NULL,
+    latency_ms REAL    NOT NULL DEFAULT 0,
+    error      TEXT    NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_probe_samples_probe_ts ON probe_samples(probe_id, ts);
+"""
+
+
 def connect(db_path: Path) -> sqlite3.Connection:
     db_path = Path(db_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -86,4 +111,8 @@ def migrate(conn: sqlite3.Connection, target: int = SCHEMA_VERSION) -> int:
             "ON CONFLICT(key) DO UPDATE SET value='1'"
         )
         version = 1
+    if version < 2:
+        conn.executescript(SCHEMA_V2)
+        conn.execute("UPDATE meta SET value='2' WHERE key='schema_version'")
+        version = 2
     return version

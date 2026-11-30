@@ -10,6 +10,7 @@ from pathlib import Path
 from .api import App, engine_for, make_server
 from .collectors import Collector
 from .config import ensure_config
+from .probes import ProbeRunner
 
 
 def build_app(data_dir: Path) -> App:
@@ -29,6 +30,8 @@ def run(data_dir: Path, host: str = None, port: int = None, open_browser: bool =
         app.config.port = int(port)
     app.config.validate()
     app.collector.start()
+    probe_runner = ProbeRunner(data_dir / "nekohub.db", app.config.probe_interval)
+    probe_runner.start()
     engine = engine_for(data_dir)
 
     def rule_loop() -> None:
@@ -53,4 +56,5 @@ def run(data_dir: Path, host: str = None, port: int = None, open_browser: bool =
         print("\n收工喵。")
     finally:
         app.collector.stop()
+        probe_runner.stop()
         server.server_close()
