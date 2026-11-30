@@ -13,6 +13,8 @@ from .collectors import Collector, human_duration, human_size
 from .db import connect, migrate, now
 from .errors import NekoError
 from .rules import RuleEngine, add_rule, describe
+from .insights import analyze, build_report
+from .mcp import serve_stdio
 
 
 # ---- 数据目录 ----
@@ -225,6 +227,34 @@ def cmd_alert(args) -> int:
     return 0
 
 
+# ---- 报告与 MCP ----
+def cmd_report(args) -> int:
+    conf = open_home(args.data_dir)
+    if args.json:
+        print(json.dumps(build_report(conf.db_path, args.hours), ensure_ascii=False, indent=2))
+        return 0
+    data = analyze(conf.db_path, args.hours)
+    print(data["verdict"])
+    peak = data.get("busiest_hour")
+    if peak:
+        print(f"最忙时段：{peak['hour']:02d} 点（平均 {peak['avg']}%）")
+    print(f"窗口：最近 {args.hours:g} 小时，采样 {data['cpu']['samples']} 个")
+    return 0
+
+
+def cmd_insights(args) -> int:
+    conf = open_home(args.data_dir)
+    data = analyze(conf.db_path, args.hours)
+    print(data["verdict"])
+    return 0
+
+
+def cmd_mcp(args) -> int:
+    conf = open_home(args.data_dir)
+    serve_stdio(conf.db_path)
+    return 0
+
+
 # ---- token ----
 def cmd_token(args) -> int:
     conf = open_home(args.data_dir)
@@ -319,6 +349,18 @@ def build_parser() -> argparse.ArgumentParser:
     n_status = nsub.add_parser("status")
     n_test = nsub.add_parser("test")
     notify.set_defaults(func=cmd_notify)
+
+    report = sub.add_parser("report", help="打印洞察报告")
+    report.add_argument("--hours", type=float, default=24.0)
+    report.add_argument("--json", action="store_true", help="输出完整 JSON")
+    report.set_defaults(func=cmd_report)
+
+    insights = sub.add_parser("insights", help="一句话洞察")
+    insights.add_argument("--hours", type=float, default=24.0)
+    insights.set_defaults(func=cmd_insights)
+
+    mcp = sub.add_parser("mcp", help="以 MCP stdio 方式跑起来")
+    mcp.set_defaults(func=cmd_mcp)
 
     version = sub.add_parser("version", help="打印版本")
     version.set_defaults(func=cmd_version)

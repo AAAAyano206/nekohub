@@ -16,6 +16,7 @@ from .errors import BadRequest, NekoError, NotFound
 from .rules import RuleEngine, add_rule
 from . import __version__
 from .collectors import Collector, human_duration, human_size
+from .insights import analyze, build_report
 
 MIME = {"html": "text/html; charset=utf-8", "json": "application/json; charset=utf-8"}
 
@@ -204,7 +205,21 @@ class Handler(BaseHTTPRequestHandler):
         body = text.encode("utf-8")
         self._send(200, body, "text/html; charset=utf-8")
 
+    def _hours(self) -> float:
+        try:
+            return max(1.0, min(720.0, float(self._query().get("hours") or 24)))
+        except ValueError:
+            raise BadRequest("hours 要是个数字喵")
+
     def _api(self, method: str, path: str) -> None:
+        if path == "/api/v1/report":
+            hours = self._hours()
+            self._send_json(200, build_report(self.app.db_path, hours))
+            return
+        if path == "/api/v1/insights":
+            hours = self._hours()
+            self._send_json(200, analyze(self.app.db_path, hours))
+            return
         if path == "/api/v1/dashboard":
             self._send_json(200, self.app.dashboard())
             return

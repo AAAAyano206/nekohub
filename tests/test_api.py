@@ -164,3 +164,13 @@ def test_notify_config_and_test(server):
     assert data["webhook"] == "http://127.0.0.1:1/hook"
     status, data = post_json(base(srv) + "/api/v1/notify/test", {})
     assert status == 200 and "results" in data
+
+
+def test_report_and_insights(server):
+    srv, _ = server
+    status, data = get_json(base(srv) + "/api/v1/report?hours=24")
+    assert status == 200
+    assert "insights" in data and "latest" in data
+    status, data = get_json(base(srv) + "/api/v1/insights?hours=1")
+    assert status == 200
+    assert "verdict" in data

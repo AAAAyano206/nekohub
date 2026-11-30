@@ -126,6 +126,8 @@ neko notify test                   # 给启用的通道发一条测试
 | DELETE | `/probes/<id>` | 删除探测 |
 | GET | `/notify` / POST `/notify` | 告警通道配置 |
 | POST | `/notify/test` | 发一条测试通知 |
+| GET | `/report?hours=24` | 完整洞察报告（最新值 + 规则 + 告警 + 探测 + 分析） |
+| GET | `/insights?hours=24` | 一段时间的均值、峰值、最忙时段、告警统计、探测成功率 |
 
 ## 控制台
 
@@ -140,6 +142,8 @@ nekohub/
 ├── rules.py        阈值规则引擎（窗口 + 冷却，含服务探测）
 ├── probes.py       服务探测线程（状态码 / 延迟 / 失败原因）
 ├── notify.py       告警通道（osascript 桌面通知 / webhook）
+├── insights.py     洞察：均值、峰值、最忙时段、告警与探测统计
+├── mcp.py          MCP stdio 服务（指标 / 告警 / 报告工具）
 ├── api.py          标准库 ThreadingHTTPServer + 控制台
 ├── server.py       采集线程 + 规则循环 + HTTP 组装
 └── cli.py          命令行入口
@@ -158,7 +162,9 @@ nekohub/
 - [x] **M1**：采样、SQLite 存储、阈值规则、快照、控制台
 - [x] **M2**：服务探测与延迟
 - [x] **M3**：告警通道（桌面通知 / webhook）
-- [ ] **M4**：报告、洞察与 MCP，v1.0.0
+- [x] **M4**：报告、洞察与 MCP，v1.0.0
+
+v1.0.0 是路线图四个里程碑全部完成的版本：采集 → 探测 → 告警 → 洞察/MCP。
 
 ## 开发
 

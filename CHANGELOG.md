@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.0.0 — 2026-11-30
+
+M4：报告、洞察与 MCP。
+
+- `insights.py`：按时间窗口聚合 CPU / 内存 / 磁盘 / 负载的均值、峰值、最忙时段，统计告警与探测成功率
+- `neko report`（`--json` 输出完整报告）、`neko insights` 一句话结论
+- API：`/api/v1/report`、`/api/v1/insights`
+- `mcp.py`：JSON-RPC over stdio，6 个工具（状态、历史、规则、告警、探测器、报告），`neko mcp` 启动
+- 测试覆盖洞察、报告、MCP 协议与工具调用
+
 ## v0.3.0 — 2026-11-30
 
 M3：告警通道。
