@@ -8,6 +8,7 @@
 | 存储 | `nekohub/db.py` | SQLite schema、迁移、连接配置（WAL） |
 | 规则引擎 | `nekohub/rules.py` | 读窗口内指标，全部越界且过冷却期就记告警；也评估服务探测 |
 | 探测 | `nekohub/probes.py` | 后台线程按间隔请求 URL，记录状态码 / 延迟 / 错误 |
+| 通知 | `nekohub/notify.py` | 告警落库后发桌面通知 / webhook |
 | HTTP | `nekohub/api.py` | 标准库 ThreadingHTTPServer + 控制台静态页 |
 | 组装 | `nekohub/server.py` | 起采集线程、规则循环、监听端口 |
 | CLI | `nekohub/cli.py` | 命令行子命令 |
@@ -48,5 +49,5 @@ neko serve
 ## 扩展点
 
 - 服务探测（M2）：最近 2 分钟样本全部失败触发状态告警；连续 2 次延迟 > 500 ms 触发延迟告警。
-- M3 在告警落库后接通知通道（`osascript` / webhook）。
+- 通知（M3）：`settings` 表里 `notify_desktop` / `notify_webhook`；规则循环拿到 fired 后逐条发送，通道失败只打印不中断。
 - M4 增加报告、洞察和 MCP 工具，控制台再挂一个「历史报告」面板。

@@ -62,3 +62,11 @@ def test_probe_add_and_list(data_dir):
     assert res.returncode == 0, res.stderr
     res = run_cli(["probe", "ls"], data_dir)
     assert "坏服务" in res.stdout
+
+
+def test_notify_config(data_dir):
+    assert run_cli(["init"], data_dir).returncode == 0
+    res = run_cli(["notify", "desktop", "off"], data_dir)
+    assert res.returncode == 0, res.stderr
+    res = run_cli(["notify", "status"], data_dir)
+    assert "关" in res.stdout

@@ -116,7 +116,13 @@
       <tbody id="probes"></tbody></table>
   </div>
   <div class="panel">
-    <h2>告警</h2>
+    <h2>告警与通道</h2>
+    <div class="row" style="margin-bottom:10px">
+      <label><input type="checkbox" id="n-desktop" onchange="saveNotify()"> 桌面通知</label>
+      <input id="n-webhook" placeholder="webhook URL（留空关闭）" size="40" onchange="saveNotify()">
+      <button onclick="testNotify()">发一条测试</button>
+      <span id="n-result" class="muted"></span>
+    </div>
     <table><thead><tr><th>时间</th><th>内容</th><th>状态</th><th></th></tr></thead>
       <tbody id="alerts"></tbody></table>
   </div>
@@ -194,6 +200,11 @@ async function refresh() {
       <td>${(data.cpu_percent ?? 0).toFixed(1)}%</td><td>${(data.mem_used_percent ?? 0).toFixed(1)}%</td>
       <td>${(data.disk_used_percent ?? 0).toFixed(1)}%</td></tr>`;
   }).join("") || `<tr><td colspan="5" class="muted">还没有快照喵</td></tr>`;
+  const notify = await api("/notify");
+  if (notify && !notify.error) {
+    document.getElementById("n-desktop").checked = !!notify.desktop;
+    document.getElementById("n-webhook").value = notify.webhook || "";
+  }
   const probes = await api("/probes");
   document.getElementById("probes").innerHTML = (probes.probes || []).map(p => {
     const list = p.samples || [];
@@ -236,6 +247,22 @@ async function addProbe() {
   refresh();
 }
 async function delProbe(id) { await api("/probes/" + id, { method: "DELETE" }); refresh(); }
+async function saveNotify() {
+  await api("/notify", {
+    method: "POST",
+    body: JSON.stringify({
+      desktop: document.getElementById("n-desktop").checked,
+      webhook: document.getElementById("n-webhook").value.trim(),
+    }),
+  });
+}
+async function testNotify() {
+  const res = await api("/notify/test", { method: "POST" });
+  const list = (res && res.results) || [];
+  document.getElementById("n-result").textContent = list.length
+    ? list.map(r => r.channel + ":" + (r.ok ? "成功" : "失败")).join("  ")
+    : "没有启用的通道喵";
+}
 async function ackAlert(id) { await api("/alerts/" + id + "/ack", { method: "POST" }); refresh(); }
 refresh();
 setInterval(refresh, 15000);

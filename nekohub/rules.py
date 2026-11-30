@@ -47,7 +47,7 @@ class RuleEngine:
         self.db_path = Path(db_path)
         self.cooldown = float(cooldown)
         self.probes = probes or []
-        self._last_fired: Dict[int, float] = {}
+        self._last_fired: Dict[object, float] = {}
         self._fired: List[Dict] = []
 
     def _conn(self) -> sqlite3.Connection:
@@ -160,10 +160,10 @@ class RuleEngine:
                     continue
                 oks = [bool(row["ok"]) for row in rows]
                 if not any(oks):
-                    last = rows[-1]["ts"]
-                    key = f"probe:{probe['name']}:status"
-                    if current - last < self.cooldown:
+                    key = f"probe:{probe['id']}:status"
+                    if current - self._last_fired.get(key, 0.0) < self.cooldown:
                         continue
+                    self._last_fired[key] = current
                     fired.append(
                         {
                             "rule_id": None,
@@ -183,6 +183,10 @@ class RuleEngine:
                     continue
                 latencies = [row["latency_ms"] for row in rows if row["ok"] and row["latency_ms"]]
                 if len(latencies) >= 2 and all(l > 500 for l in latencies):
+                    key = f"probe:{probe['id']}:latency"
+                    if current - self._last_fired.get(key, 0.0) < self.cooldown:
+                        continue
+                    self._last_fired[key] = current
                     fired.append(
                         {
                             "rule_id": None,

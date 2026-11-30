@@ -310,6 +310,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_run = psub.add_parser("once", help="手动跑一轮探测")
     probe.set_defaults(func=cmd_probe)
 
+    notify = sub.add_parser("notify", help="告警通道")
+    nsub = notify.add_subparsers(dest="action", required=True)
+    n_desktop = nsub.add_parser("desktop")
+    n_desktop.add_argument("state", choices=["on", "off"])
+    n_webhook = nsub.add_parser("webhook")
+    n_webhook.add_argument("url", nargs="?", default="")
+    n_status = nsub.add_parser("status")
+    n_test = nsub.add_parser("test")
+    notify.set_defaults(func=cmd_notify)
+
     version = sub.add_parser("version", help="打印版本")
     version.set_defaults(func=cmd_version)
 
@@ -377,4 +387,30 @@ def cmd_probe(args) -> int:
             print(f"跑完一轮，探测了 {count} 个服务喵。")
     finally:
         conn.close()
+    return 0
+
+
+# ---- notify ----
+def cmd_notify(args) -> int:
+    conf = open_home(args.data_dir)
+    from .notify import Notifier
+
+    notifier = Notifier(conf.db_path)
+    if args.action == "desktop":
+        notifier.set_setting("notify_desktop", "1" if args.state == "on" else "0")
+        print(f"桌面通知已{'打开' if args.state == 'on' else '关闭'}")
+    elif args.action == "webhook":
+        notifier.set_setting("notify_webhook", args.url.strip())
+        print(f"webhook 已设为 {args.url.strip() or '（关闭）'}")
+    elif args.action == "status":
+        print(f"桌面通知：{'开' if notifier.desktop_enabled() else '关'}")
+        print(f"webhook：  {notifier.webhook_url() or '（关闭）'}")
+    elif args.action == "test":
+        results = notifier.notify_alerts(
+            [{"rule_name": "测试", "message": "测试告警喵", "fired_at": now()}]
+        )
+        if not results:
+            print("没有启用的通道喵，先 `neko notify desktop on` 或设置 webhook。")
+        for item in results:
+            print(f"{item['channel']}: {'成功' if item['ok'] else '失败'} {item['detail']}")
     return 0

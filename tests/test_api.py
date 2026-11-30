@@ -151,3 +151,16 @@ def test_probes_crud(server):
         assert res.status == 200
     status, data = get_json(base(srv) + "/api/v1/probes")
     assert not any(p["id"] == probe_id for p in data["probes"])
+
+
+def test_notify_config_and_test(server):
+    srv, _ = server
+    status, created = post_json(
+        base(srv) + "/api/v1/notify", {"desktop": False, "webhook": "http://127.0.0.1:1/hook"}
+    )
+    assert status == 200
+    status, data = get_json(base(srv) + "/api/v1/notify")
+    assert data["desktop"] is False
+    assert data["webhook"] == "http://127.0.0.1:1/hook"
+    status, data = post_json(base(srv) + "/api/v1/notify/test", {})
+    assert status == 200 and "results" in data

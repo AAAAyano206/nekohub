@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.3.0 — 2026-11-30
+
+M3：告警通道。
+
+- `settings` 表存通道配置；规则触发后自动发通知
+- macOS 桌面通知（`osascript display notification`）
+- webhook：POST JSON，带整条告警
+- 控制台「告警与通道」面板：桌面通知开关、webhook、测试按钮
+- CLI：`neko notify desktop|webhook|status|test`
+- API：`/api/v1/notify`、`/api/v1/notify/test`
+
 ## v0.2.0 — 2026-11-30
 
 M2：服务探测与延迟。

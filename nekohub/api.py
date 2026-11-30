@@ -249,6 +249,12 @@ class Handler(BaseHTTPRequestHandler):
             probe_id = path.split("/")[4]
             self._delete_probe(int(probe_id))
             return
+        if path == "/api/v1/notify":
+            self._notify(method)
+            return
+        if path == "/api/v1/notify/test":
+            self._notify_test()
+            return
         raise NotFound("这个接口还没有喵")
 
     # ---- 规则 ----
@@ -393,6 +399,41 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, {"deleted": probe_id})
         finally:
             conn.close()
+
+    # ---- 告警通道 ----
+    def _notify(self, method: str) -> None:
+        from .notify import Notifier
+
+        notifier = Notifier(self.app.db_path)
+        if method == "GET":
+            settings = notifier.settings()
+            self._send_json(200, {
+                "desktop": notifier.desktop_enabled(),
+                "webhook": notifier.webhook_url(),
+                "settings": settings,
+            })
+            return
+        if method == "POST":
+            data = json.loads(self._body() or b"{}")
+            if "desktop" in data:
+                notifier.set_setting("notify_desktop", "1" if data["desktop"] else "0")
+            if "webhook" in data:
+                notifier.set_setting("notify_webhook", str(data["webhook"]).strip())
+            self._send_json(200, {"ok": True})
+            return
+        raise NotFound("方法不对喵")
+
+    def _notify_test(self) -> None:
+        from .notify import Notifier
+
+        notifier = Notifier(self.app.db_path)
+        alert = {
+            "rule_name": "测试规则",
+            "message": "这是一条测试告警喵",
+            "fired_at": now(),
+        }
+        results = notifier.notify_alerts([alert], title="Neko Watch 测试")
+        self._send_json(200, {"results": results})
 
     # ---- 快照 ----
     def _snapshots(self, method: str) -> None:

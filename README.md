@@ -77,6 +77,22 @@ neko probe rm --id 1
 探测会记录状态码、延迟和失败原因。某个服务最近 2 分钟全部失败时，规则引擎会发一条
 告警；延迟连续偏高（> 500 ms）也会发。
 
+### 告警通道
+
+```bash
+neko notify status                 # 看桌面通知 / webhook 是否开着
+neko notify desktop on             # macOS 桌面通知（osascript）
+neko notify webhook https://hooks.example.com/neko
+neko notify test                   # 给启用的通道发一条测试
+```
+
+告警触发后，启用的通道会各收到一条。webhook 收到的是 JSON：
+
+```json
+{"title": "Neko Watch", "message": "CPU 过高：cpu_percent 当前 91.2，超过阈值 85",
+ "alert": {"rule_name": "CPU 过高", "fired_at": "..."}}
+```
+
 ### 指标
 
 | 指标 | 含义 | 单位 |
@@ -108,6 +124,8 @@ neko probe rm --id 1
 | GET | `/probes` / POST `/probes` | 服务探测列表 / 新建 |
 | POST | `/probes/<id>/toggle` | 停用/启用探测 |
 | DELETE | `/probes/<id>` | 删除探测 |
+| GET | `/notify` / POST `/notify` | 告警通道配置 |
+| POST | `/notify/test` | 发一条测试通知 |
 
 ## 控制台
 
@@ -121,6 +139,7 @@ nekohub/
 ├── db.py           SQLite schema 与迁移
 ├── rules.py        阈值规则引擎（窗口 + 冷却，含服务探测）
 ├── probes.py       服务探测线程（状态码 / 延迟 / 失败原因）
+├── notify.py       告警通道（osascript 桌面通知 / webhook）
 ├── api.py          标准库 ThreadingHTTPServer + 控制台
 ├── server.py       采集线程 + 规则循环 + HTTP 组装
 └── cli.py          命令行入口
@@ -138,7 +157,7 @@ nekohub/
 
 - [x] **M1**：采样、SQLite 存储、阈值规则、快照、控制台
 - [x] **M2**：服务探测与延迟
-- [ ] **M3**：告警通道（桌面通知 / webhook）
+- [x] **M3**：告警通道（桌面通知 / webhook）
 - [ ] **M4**：报告、洞察与 MCP，v1.0.0
 
 ## 开发

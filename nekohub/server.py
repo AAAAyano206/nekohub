@@ -10,6 +10,7 @@ from pathlib import Path
 from .api import App, engine_for, make_server
 from .collectors import Collector
 from .config import ensure_config
+from .notify import Notifier
 from .probes import ProbeRunner
 
 
@@ -34,10 +35,16 @@ def run(data_dir: Path, host: str = None, port: int = None, open_browser: bool =
     probe_runner.start()
     engine = engine_for(data_dir)
 
+    notifier = Notifier(data_dir / "nekohub.db")
+
     def rule_loop() -> None:
         while True:
             try:
-                engine.evaluate_all()
+                fired = engine.evaluate_all()
+                if fired:
+                    for result in notifier.notify_alerts(fired):
+                        if not result["ok"]:
+                            print(f"通知通道 {result['channel']} 失败：{result['detail']}")
             except Exception as exc:  # pragma: no cover
                 print(f"规则评估失败：{exc}")
             time.sleep(max(5, app.config.sample_interval))
