@@ -1,22 +1,53 @@
+import os
 import subprocess
 import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_version():
-    out = subprocess.run(
-        [sys.executable, "-m", "nekohub", "--version"],
-        check=True,
+def run_cli(args, home, timeout=90):
+    env = dict(os.environ)
+    env["NEKOHUB_HOME"] = str(home)
+    return subprocess.run(
+        [sys.executable, "-m", "nekohub", *args],
+        cwd=str(ROOT),
         capture_output=True,
         text=True,
+        timeout=timeout,
+        env=env,
     )
-    assert "nekohub 0.1.0" in out.stdout
 
 
-def test_runs():
-    out = subprocess.run(
-        [sys.executable, "-m", "nekohub"],
-        check=True,
-        capture_output=True,
-        text=True,
+def test_init_and_status(data_dir):
+    res = run_cli(["init", "--port", "8899"], data_dir)
+    assert res.returncode == 0, res.stderr
+    assert "nekohub.db" in res.stdout or "监听" in res.stdout
+    assert (data_dir / "config.json").exists()
+
+
+def test_rules_and_alerts(data_dir):
+    assert run_cli(["init"], data_dir).returncode == 0
+    res = run_cli(
+        ["rules", "add", "--name", "磁盘快满", "--metric", "disk_used_percent",
+         "--op", ">", "--threshold", "90", "--window", "30"],
+        data_dir,
     )
-    assert "就绪" in out.stdout
+    assert res.returncode == 0, res.stderr
+    res = run_cli(["rules", "ls"], data_dir)
+    assert "磁盘快满" in res.stdout
+
+
+def test_snap_and_snapshots(data_dir):
+    assert run_cli(["init"], data_dir).returncode == 0
+    res = run_cli(["snap"], data_dir)
+    assert res.returncode == 0, res.stderr
+    res = run_cli(["snapshots"], data_dir)
+    assert "#1" in res.stdout
+
+
+def test_status(data_dir):
+    assert run_cli(["init"], data_dir).returncode == 0
+    res = run_cli(["status"], data_dir)
+    assert res.returncode == 0, res.stderr
+    assert "CPU" in res.stdout and "磁盘" in res.stdout

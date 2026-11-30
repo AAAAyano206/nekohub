@@ -3,25 +3,125 @@
 <p align="center">
   <a href="https://github.com/AAAAyano206/nekohub/actions/workflows/test.yml"><img alt="test" src="https://github.com/AAAAyano206/nekohub/actions/workflows/test.yml/badge.svg"></a>
   <a href="https://github.com/AAAAyano206/nekohub/releases"><img alt="release" src="https://img.shields.io/github/v/release/AAAAyano206/nekohub"></a>
+  <img alt="python" src="https://img.shields.io/badge/python-3.9%2B-blue">
+  <img alt="deps" src="https://img.shields.io/badge/dependencies-zero-brightgreen">
 </p>
 
-个人可观测性台：把本机的负载、内存、磁盘、服务探测和阈值规则收进一个能看能查能告警的控制台
+**Neko Watch**：个人可观测性台。把本机的 CPU、内存、磁盘、负载、服务探测和阈值规则收进一个能看、能查、能告警的控制台。
+
+<p align="center">
+  <img src="docs/screenshot.png" alt="Neko Watch 控制台" width="100%">
+</p>
+
+## 它解决什么
+
+本机服务多了以后，「机器现在怎么样、哪个服务挂了、昨天是不是卡过」很难一眼回答。Neko Watch 做四件事：
+
+- **采样**：每 15 秒采一次 CPU、内存、磁盘、负载、运行时间、进程数，写进 SQLite。
+- **规则**：像 `cpu_percent > 85 持续 60 秒` 这样的阈值，越界就记一条告警，冷却期内不刷屏。
+- **快照**：把当前指标定格，之后可以对比「当时是什么样」。
+- **控制台**：一个暗色单页，指标卡片、历史曲线、规则、快照、告警都在里面。
+
+数据只在本机，零运行时依赖，`python -m` 就能跑。
 
 ## 安装
 
 ```bash
 pipx install "git+https://github.com/AAAAyano206/nekohub"
-# 或者用 uv
+# 或者
 uv tool install "git+https://github.com/AAAAyano206/nekohub"
 ```
 
-## 用法
+要求 Python 3.9+，macOS 上不需要第三方库。
+
+## 快速开始
 
 ```bash
-nekohub --version
+neko init                      # 初始化 ~/.nekohub
+neko serve --open              # 起控制台，自动开浏览器
+neko status                    # 在终端里打印一次当前指标
 ```
 
-（在这里写真正的用法示例：输入、输出、常用参数。）
+控制台默认在 `http://127.0.0.1:8811`。数据目录可以用 `--data` 或 `NEKOHUB_HOME` 改。
+
+## 用法示例
+
+```bash
+# 规则：cpu 超过 85% 持续 60 秒就告警
+neko rules add --name "CPU 过高" --metric cpu_percent --op ">" --threshold 85 --window 60
+
+# 磁盘超过 90% 持续 5 分钟
+neko rules add --name "磁盘快满" --metric disk_used_percent --op ">" --threshold 90 --window 300
+
+neko rules ls                  # 看规则
+neko rules toggle --id 1       # 停用/启用
+neko alert scan                # 手动评估一次，立刻看有没有越界
+neko alert ls                  # 看历史告警
+neko alert ack --id 3          # 处置一条告警
+neko snap                      # 存一份快照
+neko snapshots                 # 列出快照
+neko token                     # 打印控制台/API 用的 token
+```
+
+### 指标
+
+| 指标 | 含义 | 单位 |
+| --- | --- | --- |
+| `cpu_percent` | 总体 CPU 占用 | % |
+| `mem_used_percent` | 内存占用 | % |
+| `mem_used_mb` / `mem_total_mb` | 内存已用 / 总量 | MB |
+| `disk_used_percent` | 根分区占用 | % |
+| `disk_used_gb` / `disk_total_gb` | 磁盘已用 / 总量 | GB |
+| `load1` / `load5` / `load15` | 系统负载 | 1 分钟值 |
+| `uptime_seconds` | 开机时长 | 秒 |
+| `proc_count` | 进程数 | 个 |
+
+## API
+
+所有接口都在 `/api/v1` 下。控制台在同一台机器上访问时会自动带 token；从别的设备访问时加 `X-Neko-Watch-Token: <neko token>`。
+
+| 方法 | 路径 | 作用 |
+| --- | --- | --- |
+| GET | `/health` | 存活检查（免 token） |
+| GET | `/dashboard` | 当前值 + 历史 + 未处置告警 |
+| GET | `/history?kind=cpu_percent` | 某个指标的历史 |
+| GET | `/rules` / POST `/rules` | 规则列表 / 新建 |
+| POST | `/rules/<id>/toggle` | 停用/启用 |
+| DELETE | `/rules/<id>` | 删除 |
+| GET | `/alerts?limit=50` | 告警列表 |
+| POST | `/alerts/<id>/ack` | 标记已处置 |
+| GET | `/snapshots` / POST `/snapshots` | 快照列表 / 新建 |
+
+## 控制台
+
+单页暗色界面，每 15 秒自动刷新：顶部是 CPU / 内存 / 磁盘 / 负载 / 运行时间 / 进程数，中间是 CPU 与内存的曲线，下面是规则、快照和告警表格。
+
+## 架构
+
+```text
+nekohub/
+├── collectors.py   本机指标采集（ps / vm_stat / sysctl / shutil）
+├── db.py           SQLite schema 与迁移
+├── rules.py        阈值规则引擎（窗口 + 冷却）
+├── api.py          标准库 ThreadingHTTPServer + 控制台
+├── server.py       采集线程 + 规则循环 + HTTP 组装
+└── cli.py          命令行入口
+```
+
+更细的分层、数据表和扩展点见 [docs/architecture.md](docs/architecture.md)。
+
+## 安全边界
+
+- 默认只监听 `127.0.0.1`，不要把端口直接暴露到公网。
+- `~/.nekohub/token` 是控制台和 API 的凭据，别提交到仓库。
+- macOS 上指标来自 `ps`、`vm_stat`、`sysctl`、`shutil.disk_usage`，都是只读命令。
+
+## 路线图
+
+- [x] **M1**：采样、SQLite 存储、阈值规则、快照、控制台
+- [ ] **M2**：服务探测与延迟
+- [ ] **M3**：告警通道（桌面通知 / webhook）
+- [ ] **M4**：报告、洞察与 MCP，v1.0.0
 
 ## 开发
 
@@ -41,7 +141,6 @@ git tag -a v0.2.0 -m "v0.2.0" && git push origin v0.2.0
 ```
 
 `release.yml` 会校验 tag 与版本号一致，跑测试、构建 wheel/sdist 并创建 Release。
-注意别把 tag 打在 `[skip ci]` 的 bot 提交上——GitHub 会跳过那次 push 的所有工作流。
 
 ## License
 

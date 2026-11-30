@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neko Watch · 个人可观测性台</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --panel-2: #1e222b; --line: #2a2f3a;
+    --text: #e6e9ef; --muted: #8b93a3; --accent: #ff8fb3; --ok: #7ee2b8;
+    --warn: #ffd27e; --bad: #ff7b7b; --radius: 14px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.6 -apple-system, "SF Pro Text", "PingFang SC", sans-serif; }
+  header { display: flex; align-items: center; gap: 12px; padding: 20px 28px;
+    border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 18px; margin: 0; letter-spacing: .5px; }
+  header h1 span { color: var(--accent); }
+  header .sub { color: var(--muted); font-size: 12px; }
+  header .spacer { flex: 1; }
+  input, select, button { font: inherit; color: var(--text); background: var(--panel-2);
+    border: 1px solid var(--line); border-radius: 9px; padding: 7px 10px; }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: #2a1d24; border-color: #5a3444; color: var(--accent); }
+  main { padding: 22px 28px 56px; max-width: 1280px; margin: 0 auto; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 14px; margin-bottom: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 14px 16px; }
+  .card .label { color: var(--muted); font-size: 12px; }
+  .card .value { font-size: 26px; font-weight: 600; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .card .hint { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 16px 18px; margin-bottom: 14px; }
+  .panel h2 { font-size: 13px; color: var(--muted); font-weight: 600; margin: 0 0 12px;
+    text-transform: uppercase; letter-spacing: 1px; }
+  .alert-bar { display: flex; gap: 10px; align-items: center; padding: 10px 14px;
+    background: #241a1f; border: 1px solid #4a2c38; border-radius: var(--radius);
+    margin-bottom: 14px; color: var(--warn); }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 13px; }
+  th { color: var(--muted); font-weight: 500; }
+  .chart { width: 100%; height: 130px; background: var(--panel-2); border-radius: 10px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .muted { color: var(--muted); }
+  .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px;
+    border: 1px solid var(--line); }
+  footer { color: var(--muted); text-align: center; font-size: 12px; padding: 20px; }
+  @media (max-width: 800px) { .grid2 { grid-template-columns: 1fr; } main { padding: 16px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Neko <span>Watch</span></h1>
+  <span class="sub">本机指标 · 规则 · 快照 · 一眼看清</span>
+  <span class="spacer"></span>
+  <input id="token" placeholder="token（回环口自动填）" size="26">
+  <button onclick="saveToken()">保存 token</button>
+  <button class="primary" onclick="refresh()">刷新</button>
+</header>
+<main>
+  <div id="alert-bar" class="alert-bar" style="display:none"></div>
+  <div class="cards" id="cards"></div>
+  <div class="grid2">
+    <div class="panel">
+      <h2>CPU 历史</h2>
+      <svg id="cpu-chart" class="chart" viewBox="0 0 600 130" preserveAspectRatio="none"></svg>
+    </div>
+    <div class="panel">
+      <h2>内存历史</h2>
+      <svg id="mem-chart" class="chart" viewBox="0 0 600 130" preserveAspectRatio="none"></svg>
+    </div>
+  </div>
+  <div class="grid2">
+    <div class="panel">
+      <h2>阈值规则</h2>
+      <div class="row" style="margin-bottom:10px">
+        <input id="r-name" placeholder="名字，如 cpu 高" size="12">
+        <select id="r-metric">
+          <option value="cpu_percent">CPU</option>
+          <option value="mem_used_percent">内存</option>
+          <option value="disk_used_percent">磁盘</option>
+          <option value="load1">负载</option>
+          <option value="proc_count">进程数</option>
+        </select>
+        <select id="r-op"><option>&gt;</option><option>&gt;=</option><option>&lt;</option><option>&lt;=</option></select>
+        <input id="r-threshold" placeholder="阈值" size="6" value="85">
+        <input id="r-window" placeholder="持续秒" size="5" value="60">
+        <button class="primary" onclick="addRule()">加规则</button>
+      </div>
+      <table><thead><tr><th>名字</th><th>规则</th><th></th></tr></thead><tbody id="rules"></tbody></table>
+    </div>
+    <div class="panel">
+      <h2>快照</h2>
+      <div class="row" style="margin-bottom:10px">
+        <button class="primary" onclick="takeSnapshot()">存一份快照</button>
+        <span class="muted">把当前指标定格，方便对比</span>
+      </div>
+      <table><thead><tr><th>#</th><th>时间</th><th>CPU</th><th>内存</th><th>磁盘</th></tr></thead>
+        <tbody id="snapshots"></tbody></table>
+    </div>
+  </div>
+  <div class="panel">
+    <h2>告警</h2>
+    <table><thead><tr><th>时间</th><th>内容</th><th>状态</th><th></th></tr></thead>
+      <tbody id="alerts"></tbody></table>
+  </div>
+  <footer>Neko Watch · 数据只在本机，token 在 ~/.nekohub/token</footer>
+</main>
+<script>
+const TOKEN = "__NEKO_TOKEN__";
+let saved = localStorage.getItem("neko-token") || (TOKEN.startsWith("__") ? "" : TOKEN);
+document.getElementById("token").value = saved;
+function saveToken() {
+  saved = document.getElementById("token").value.trim();
+  localStorage.setItem("neko-token", saved);
+  refresh();
+}
+async function api(path, opts = {}) {
+  const headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
+  if (saved) headers["X-Neko-Watch-Token"] = saved;
+  const res = await fetch("/api/v1" + path, Object.assign({}, opts, { headers }));
+  return res.json();
+}
+function fmtSize(mb) { return mb >= 1024 ? (mb / 1024).toFixed(1) + " GB" : mb.toFixed(0) + " MB"; }
+function card(label, value, hint, cls) {
+  return `<div class="card"><div class="label">${label}</div>
+    <div class="value ${cls || ""}">${value}</div><div class="hint">${hint || ""}</div></div>`;
+}
+function drawChart(id, points, color) {
+  const svg = document.getElementById(id);
+  const w = 600, h = 130, pad = 6;
+  if (!points.length) { svg.innerHTML = `<text x="10" y="70" fill="#8b93a3" font-size="12">还没有数据喵</text>`; return; }
+  const values = points.map(p => p.value);
+  let min = Math.min(...values), max = Math.max(...values);
+  if (max - min < 1) { max = min + 1; }
+  const step = (w - pad * 2) / Math.max(1, points.length - 1);
+  const pts = points.map((p, i) => {
+    const x = pad + i * step;
+    const y = h - pad - (p.value - min) / (max - min) * (h - pad * 2);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(" ");
+  svg.innerHTML = `
+    <polyline points="${pts}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round"/>
+    <text x="8" y="14" fill="#8b93a3" font-size="11">${max.toFixed(0)}</text>
+    <text x="8" y="124" fill="#8b93a3" font-size="11">${min.toFixed(0)}</text>`;
+}
+async function refresh() {
+  let d;
+  try { d = await api("/dashboard"); } catch (e) { return; }
+  if (!d || !d.values) {
+    if (d && d.error) { document.getElementById("alert-bar").style.display = "flex";
+      document.getElementById("alert-bar").textContent = d.error.message; }
+    return;
+  }
+  const v = d.values || {};
+  document.getElementById("cards").innerHTML =
+    card("CPU", (v.cpu_percent ?? 0).toFixed(1) + "%", "采样间隔见 config", "ok") +
+    card("内存", (v.mem_used_percent ?? 0).toFixed(1) + "%", fmtSize(v.mem_used_mb ?? 0) + " / " + fmtSize(v.mem_total_mb ?? 0), "warn") +
+    card("磁盘", (v.disk_used_percent ?? 0).toFixed(1) + "%", (v.disk_used_gb ?? 0).toFixed(0) + " GB / " + (v.disk_total_gb ?? 0).toFixed(0) + " GB", "bad") +
+    card("负载", (v.load1 ?? 0).toFixed(2), "1 / 5 / 15 分钟") +
+    card("运行", Math.floor((v.uptime_seconds ?? 0) / 3600) + " 小时", "") +
+    card("进程", Math.round(v.proc_count ?? 0), "ps -A") +
+    card("待处置告警", d.alerts ?? 0, (d.rules ?? 0) + " 条规则启用", (d.alerts ?? 0) ? "bad" : "ok");
+  drawChart("cpu-chart", d.history?.cpu_percent || [], "#ff8fb3");
+  drawChart("mem-chart", d.history?.mem_used_percent || [], "#7ee2b8");
+  const bar = document.getElementById("alert-bar");
+  if ((d.recent_alerts || []).length) {
+    bar.style.display = "flex"; bar.textContent = "⚠ " + d.recent_alerts[0].message;
+  } else { bar.style.display = "none"; }
+  const rules = await api("/rules");
+  document.getElementById("rules").innerHTML = (rules.rules || []).map(r =>
+    `<tr><td>${r.name}</td><td class="muted">${r.metric} ${r.op} ${r.threshold} 持续 ${r.window_seconds}s</td>
+     <td><button onclick="delRule(${r.id})">删</button></td></tr>`).join("") || `<tr><td colspan="3" class="muted">还没有规则喵</td></tr>`;
+  const snaps = await api("/snapshots");
+  document.getElementById("snapshots").innerHTML = (snaps.snapshots || []).map(s => {
+    let data = {}; try { data = JSON.parse(s.data); } catch (e) {}
+    return `<tr><td>#${s.id}</td><td class="muted">${s.created_at}</td>
+      <td>${(data.cpu_percent ?? 0).toFixed(1)}%</td><td>${(data.mem_used_percent ?? 0).toFixed(1)}%</td>
+      <td>${(data.disk_used_percent ?? 0).toFixed(1)}%</td></tr>`;
+  }).join("") || `<tr><td colspan="5" class="muted">还没有快照喵</td></tr>`;
+  const alerts = await api("/alerts?limit=10");
+  document.getElementById("alerts").innerHTML = (alerts.alerts || []).map(a =>
+    `<tr><td class="muted">${a.fired_at}</td><td>${a.message}</td>
+     <td>${a.acked ? '<span class="ok">已处置</span>' : '<span class="bad">待处置</span>'}</td>
+     <td>${a.acked ? "" : `<button onclick="ackAlert(${a.id})">处置</button>`}</td></tr>`).join("")
+    || `<tr><td colspan="4" class="muted">还没有告警喵，安心</td></tr>`;
+}
+async function addRule() {
+  const body = {
+    name: document.getElementById("r-name").value || "未命名规则",
+    metric: document.getElementById("r-metric").value,
+    op: document.getElementById("r-op").value,
+    threshold: parseFloat(document.getElementById("r-threshold").value || "0"),
+    window_seconds: parseInt(document.getElementById("r-window").value || "60", 10),
+  };
+  await api("/rules", { method: "POST", body: JSON.stringify(body) });
+  refresh();
+}
+async function delRule(id) { await api("/rules/" + id, { method: "DELETE" }); refresh(); }
+async function takeSnapshot() { await api("/snapshots", { method: "POST" }); refresh(); }
+async function ackAlert(id) { await api("/alerts/" + id + "/ack", { method: "POST" }); refresh(); }
+refresh();
+setInterval(refresh, 15000);
+</script>
+</body>
+</html>

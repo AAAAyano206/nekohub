@@ -5,18 +5,19 @@ build-backend = "hatchling.build"
 [project]
 name = "nekohub"
 version = "0.1.0"
-description = "个人可观测性台：把本机的负载、内存、磁盘、服务探测和阈值规则收进一个能看能查能告警的控制台"
+description = "个人可观测性台：实时采集本机负载与内存，阈值规则、快照、服务探测和洞察一体"
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
 authors = [{ name = "ayano" }]
-keywords = ["cli", "tool"]
+keywords = ["monitoring", "macos", "observability", "cli", "dashboard"]
 dependencies = []
 
 [project.optional-dependencies]
 dev = ["pytest>=7"]
 
 [project.scripts]
+neko = "nekohub.cli:main"
 nekohub = "nekohub.cli:main"
 
 [project.urls]

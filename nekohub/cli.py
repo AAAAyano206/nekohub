@@ -1,27 +1,314 @@
-"""命令行入口。
-
-骨架只做三件事：解析参数、给 --version、跑 run()。把 run() 换成真正要做的事。
-"""
+"""Neko Watch 的命令行入口：``neko <命令>``。"""
 
 from __future__ import annotations
 
 import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Dict, List, Optional
 
-from . import __version__
+from .config import Config, default_data_dir, ensure_config
+from .collectors import Collector, human_duration, human_size
+from .db import connect, migrate, now
+from .errors import NekoError
+from .rules import RuleEngine, add_rule, describe
 
 
-def run(args: argparse.Namespace) -> int:
-    print("nekohub %s 就绪" % __version__)
+# ---- 数据目录 ----
+def open_home(data_dir: Optional[str]) -> Config:
+    path = Path(data_dir).expanduser() if data_dir else default_data_dir()
+    path.mkdir(parents=True, exist_ok=True)
+    conf = ensure_config(path)
+    conn = connect(conf.db_path)
+    migrate(conn)
+    conn.close()
+    return conf
+
+
+def _conn(conf: Config):
+    return connect(conf.db_path)
+
+
+def _ensure_token(conf: Config) -> str:
+    token_file = conf.data_dir / "token"
+    if token_file.exists():
+        return token_file.read_text("utf-8").strip()
+    import secrets
+
+    token = "watch_" + secrets.token_urlsafe(24)
+    token_file.write_text(token, "utf-8")
+    return token
+
+
+# ---- init ----
+def cmd_init(args) -> int:
+    conf = open_home(args.data_dir)
+    if args.port:
+        conf.port = int(args.port)
+    if args.interval:
+        conf.sample_interval = int(args.interval)
+    if args.retention:
+        conf.retention_days = int(args.retention)
+    conf.validate()
+    conf.save()
+    _ensure_token(conf)
+    print(f"数据目录：{conf.data_dir}")
+    print(f"数据库：  {conf.db_path}")
+    print(f"监听：    {conf.bind_url}")
+    print("初始化好了喵，跑 `neko serve` 起控制台。")
     return 0
 
 
+# ---- serve ----
+def cmd_serve(args) -> int:
+    from .server import run
+
+    conf = open_home(args.data_dir)
+    run(conf.data_dir, host=args.host, port=args.port, open_browser=args.open)
+    return 0
+
+
+# ---- status ----
+def cmd_status(args) -> int:
+    conf = open_home(args.data_dir)
+    collector = Collector(conf.db_path, conf.sample_interval)
+    try:
+        values = collector.sample_once()
+        print(f"CPU      {values.get('cpu_percent', 0):.1f}%")
+        print(
+            f"内存     {values.get('mem_used_percent', 0):.1f}%  "
+            f"{values.get('mem_used_mb', 0):.0f} MB / {values.get('mem_total_mb', 0):.0f} MB"
+        )
+        print(
+            f"磁盘     {values.get('disk_used_percent', 0):.1f}%  "
+            f"{values.get('disk_used_gb', 0):.1f} GB / {values.get('disk_total_gb', 0):.1f} GB"
+        )
+        print(
+            f"负载     {values.get('load1', 0):.2f} {values.get('load5', 0):.2f} "
+            f"{values.get('load15', 0):.2f}（{_cpu_count()} 核）"
+        )
+        print(f"运行     {human_duration(values.get('uptime_seconds', 0))}")
+        print(f"进程     {int(values.get('proc_count', 0))}")
+        conn = _conn(conf)
+        try:
+            rules = conn.execute("SELECT COUNT(*) c FROM rules WHERE enabled=1").fetchone()["c"]
+            alerts = conn.execute("SELECT COUNT(*) c FROM alerts WHERE acked=0").fetchone()["c"]
+        finally:
+            conn.close()
+        print(f"规则     {rules} 条启用，未处置告警 {alerts} 条")
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+def _cpu_count() -> int:
+    import os
+
+    return os.cpu_count() or 1
+
+
+# ---- snap ----
+def cmd_snap(args) -> int:
+    conf = open_home(args.data_dir)
+    collector = Collector(conf.db_path, conf.sample_interval)
+    values = collector.sample_once()
+    conn = _conn(conf)
+    try:
+        cursor = conn.execute(
+            "INSERT INTO snapshots(created_at, data) VALUES(?, ?)",
+            (now(), json.dumps(values, ensure_ascii=False)),
+        )
+        snap_id = cursor.lastrowid
+    finally:
+        conn.close()
+    print(f"快照 #{snap_id} 记下了喵（CPU {values.get('cpu_percent', 0):.1f}%，"
+          f"内存 {values.get('mem_used_percent', 0):.1f}%，磁盘 {values.get('disk_used_percent', 0):.1f}%）")
+    return 0
+
+
+def cmd_snapshots(args) -> int:
+    conf = open_home(args.data_dir)
+    conn = _conn(conf)
+    try:
+        rows = conn.execute(
+            "SELECT id, created_at, data FROM snapshots ORDER BY id DESC LIMIT ?", (args.limit,)
+        ).fetchall()
+    finally:
+        conn.close()
+    if not rows:
+        print("还没有快照喵。")
+        return 0
+    for row in rows:
+        data = json.loads(row["data"])
+        print(
+            f"#{row['id']}  {row['created_at']}  "
+            f"CPU {data.get('cpu_percent', 0):.1f}%  "
+            f"内存 {data.get('mem_used_percent', 0):.1f}%  "
+            f"磁盘 {data.get('disk_used_percent', 0):.1f}%"
+        )
+    return 0
+
+
+# ---- rules ----
+def cmd_rules(args) -> int:
+    conf = open_home(args.data_dir)
+    conn = _conn(conf)
+    try:
+        if args.action == "add":
+            try:
+                item = add_rule(
+                    conf.db_path, args.name, args.metric, args.op, float(args.threshold),
+                    int(args.window),
+                )
+            except ValueError as exc:
+                raise NekoError(str(exc))
+            print(f"规则 #{item['id']} 加好了喵：{args.name}")
+        elif args.action == "ls":
+            rows = conn.execute("SELECT * FROM rules ORDER BY id").fetchall()
+            if not rows:
+                print("还没有规则喵。")
+                return 0
+            print(f"{'ID':>3}  {'名字':<14} {'规则':<40} {'启用'}")
+            for row in rows:
+                print(
+                    f"{row['id']:>3}  {row['name']:<14} "
+                    f"{describe(dict(row)):<40} {'是' if row['enabled'] else '否'}"
+                )
+        elif args.action == "toggle":
+            row = conn.execute("SELECT enabled FROM rules WHERE id=?", (args.id,)).fetchone()
+            if not row:
+                raise NekoError(f"规则 #{args.id} 不存在")
+            conn.execute("UPDATE rules SET enabled=? WHERE id=?", (0 if row["enabled"] else 1, args.id))
+            print(f"规则 #{args.id} 已{'停用' if row['enabled'] else '启用'}")
+        elif args.action == "rm":
+            cursor = conn.execute("DELETE FROM rules WHERE id=?", (args.id,))
+            if cursor.rowcount == 0:
+                raise NekoError(f"规则 #{args.id} 不存在")
+            print(f"规则 #{args.id} 删了喵。")
+    finally:
+        conn.close()
+    return 0
+
+
+# ---- alerts ----
+def cmd_alert(args) -> int:
+    conf = open_home(args.data_dir)
+    conn = _conn(conf)
+    try:
+        if args.action == "scan":
+            engine = RuleEngine(conf.db_path)
+            fired = engine.evaluate_all()
+            if not fired:
+                print("没有新的越界喵。")
+            for item in fired:
+                print(f"⚠ {item['fired_at']}  {item['message']}")
+        elif args.action == "ls":
+            rows = conn.execute(
+                "SELECT * FROM alerts ORDER BY id DESC LIMIT ?", (args.limit,)
+            ).fetchall()
+            if not rows:
+                print("还没有告警喵，安心。")
+                return 0
+            for row in rows:
+                state = "已处置" if row["acked"] else "待处置"
+                print(f"#{row['id']}  {row['fired_at']}  [{state}]  {row['message']}")
+        elif args.action == "ack":
+            cursor = conn.execute(
+                "UPDATE alerts SET acked=1, acked_at=? WHERE id=?", (now(), args.id)
+            )
+            if cursor.rowcount == 0:
+                raise NekoError(f"告警 #{args.id} 不存在")
+            print(f"告警 #{args.id} 标记为已处置喵。")
+    finally:
+        conn.close()
+    return 0
+
+
+# ---- token ----
+def cmd_token(args) -> int:
+    conf = open_home(args.data_dir)
+    print(_ensure_token(conf))
+    return 0
+
+
+def cmd_version(args) -> int:
+    from . import __version__
+
+    print(f"nekohub {__version__}")
+    return 0
+
+
+# ---- parser ----
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="nekohub", description="个人可观测性台：把本机的负载、内存、磁盘、服务探测和阈值规则收进一个能看能查能告警的控制台")
-    parser.add_argument("--version", action="version", version="%(prog)s " + __version__)
+    parser = argparse.ArgumentParser(prog="neko", description="Neko Watch：个人可观测性台")
+    parser.add_argument("--data", dest="data_dir", help="数据目录（默认 ~/.nekohub）")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    init = sub.add_parser("init", help="初始化数据目录")
+    init.add_argument("--port", type=int, help="监听端口")
+    init.add_argument("--interval", type=int, help="采样间隔（秒）")
+    init.add_argument("--retention", type=int, help="保留天数")
+    init.set_defaults(func=cmd_init)
+
+    serve = sub.add_parser("serve", help="起控制台")
+    serve.add_argument("--host")
+    serve.add_argument("--port", type=int)
+    serve.add_argument("--open", action="store_true", help="自动打开浏览器")
+    serve.set_defaults(func=cmd_serve)
+
+    status = sub.add_parser("status", help="打印一次当前指标")
+    status.set_defaults(func=cmd_status)
+
+    snap = sub.add_parser("snap", help="存一份快照")
+    snap.set_defaults(func=cmd_snap)
+
+    snaps = sub.add_parser("snapshots", help="列出快照")
+    snaps.add_argument("--limit", type=int, default=10)
+    snaps.set_defaults(func=cmd_snapshots)
+
+    rules = sub.add_parser("rules", help="管理阈值规则")
+    rsub = rules.add_subparsers(dest="action", required=True)
+    r_add = rsub.add_parser("add")
+    r_add.add_argument("--name", required=True)
+    r_add.add_argument("--metric", required=True)
+    r_add.add_argument("--op", default=">")
+    r_add.add_argument("--threshold", required=True)
+    r_add.add_argument("--window", type=int, default=60)
+    r_ls = rsub.add_parser("ls")
+    r_toggle = rsub.add_parser("toggle")
+    r_toggle.add_argument("--id", type=int, required=True)
+    r_rm = rsub.add_parser("rm")
+    r_rm.add_argument("--id", type=int, required=True)
+    rules.set_defaults(func=cmd_rules)
+
+    alert = sub.add_parser("alert", help="告警")
+    asub = alert.add_subparsers(dest="action", required=True)
+    a_scan = asub.add_parser("scan")
+    a_ls = asub.add_parser("ls")
+    a_ls.add_argument("--limit", type=int, default=20)
+    a_ack = asub.add_parser("ack")
+    a_ack.add_argument("--id", type=int, required=True)
+    alert.set_defaults(func=cmd_alert)
+
+    token = sub.add_parser("token", help="打印访问 token")
+    token.set_defaults(func=cmd_token)
+
+    version = sub.add_parser("version", help="打印版本")
+    version.set_defaults(func=cmd_version)
+
     return parser
 
 
-def main(argv=None) -> int:
+def main(argv: Optional[List[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    return run(args)
+    try:
+        return args.func(args)
+    except NekoError as exc:
+        print(f"错误：{exc.message}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
