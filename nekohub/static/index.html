@@ -210,11 +210,14 @@ async function refresh() {
     const list = p.samples || [];
     const last = list.length ? list[list.length - 1] : null;
     const ok = last ? last.ok : null;
-    const state = ok === null ? '<span class="muted">还没探过</span>'
+    const paused = p.enabled === 0;
+    const state = paused ? '<span class="muted">停用</span>'
+      : ok === null ? '<span class="muted">还没探过</span>'
       : ok ? '<span class="ok">正常</span>' : `<span class="bad">失败${last.error ? "：" + last.error : ""}</span>`;
-    const latency = last ? Math.round(last.latency_ms) + " ms" : "–";
+    const latency = paused || !last ? "–" : Math.round(last.latency_ms) + " ms";
+    const toggle = `<button onclick="toggleProbe(${p.id})">${paused ? "启用" : "停用"}</button>`;
     return `<tr><td>${p.name}</td><td class="muted">${p.url}</td><td>${state}</td><td>${latency}</td>
-      <td><button onclick="delProbe(${p.id})">删</button></td></tr>`;
+      <td>${toggle} <button onclick="delProbe(${p.id})">删</button></td></tr>`;
   }).join("") || `<tr><td colspan="5" class="muted">还没有探测器喵</td></tr>`;
 
   const alerts = await api("/alerts?limit=10");
@@ -247,6 +250,7 @@ async function addProbe() {
   refresh();
 }
 async function delProbe(id) { await api("/probes/" + id, { method: "DELETE" }); refresh(); }
+async function toggleProbe(id) { await api("/probes/" + id + "/toggle", { method: "POST" }); refresh(); }
 async function saveNotify() {
   await api("/notify", {
     method: "POST",
