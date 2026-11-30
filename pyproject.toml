@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "nekohub"
-version = "0.3.0"
+version = "1.0.0"
 description = "个人可观测性台：实时采集本机负载与内存，阈值规则、快照、服务探测和洞察一体"
 readme = "README.md"
 requires-python = ">=3.9"
