@@ -141,6 +141,18 @@ class RuleEngine:
         return pending
 
     # ---- 服务探测（M2）----
+    def _needs_alert(
+        self, conn: sqlite3.Connection, key: str, probe_id: int, fine_sql: str
+    ) -> bool:
+        """同一次故障只报一次：上次告警之后出现过「正常」样本，才允许再报。"""
+        last_alert = conn.execute(
+            "SELECT MAX(ts) FROM metrics WHERE kind=?", (key,)
+        ).fetchone()[0]
+        if last_alert is None:
+            return True
+        last_fine = conn.execute(fine_sql, (probe_id,)).fetchone()[0]
+        return last_fine is not None and float(last_fine) > float(last_alert)
+
     def evaluate_probes(self, flush: bool = True) -> List[Dict]:
         conn = self._conn()
         try:
@@ -162,6 +174,13 @@ class RuleEngine:
                 if not any(oks):
                     key = f"probe:{probe['id']}:status"
                     if current - self._last_fired.get(key, 0.0) < self.cooldown:
+                        continue
+                    if not self._needs_alert(
+                        conn,
+                        key,
+                        int(probe["id"]),
+                        "SELECT MAX(ts) FROM probe_samples WHERE probe_id=? AND ok=1",
+                    ):
                         continue
                     self._last_fired[key] = current
                     fired.append(
@@ -186,6 +205,14 @@ class RuleEngine:
                     key = f"probe:{probe['id']}:latency"
                     if current - self._last_fired.get(key, 0.0) < self.cooldown:
                         continue
+                    if not self._needs_alert(
+                        conn,
+                        key,
+                        int(probe["id"]),
+                        "SELECT MAX(ts) FROM probe_samples "
+                        "WHERE probe_id=? AND ok=1 AND latency_ms<=500",
+                    ):
+                        continue
                     self._last_fired[key] = current
                     fired.append(
                         {
@@ -198,6 +225,10 @@ class RuleEngine:
                             "fired_at": now(),
                             "message": f"{probe['name']} 延迟持续偏高（最近 {len(latencies)} 次均 > 500 ms）",
                         }
+                    )
+                    conn.execute(
+                        "INSERT INTO metrics(ts, kind, value, labels) VALUES(?,?,?,?)",
+                        (current, key, float(latencies[-1]), "{}"),
                     )
             self._fired.extend(fired)
             if flush and fired:

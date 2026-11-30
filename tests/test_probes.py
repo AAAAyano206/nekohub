@@ -86,3 +86,46 @@ def test_probe_alert_when_all_failed(tmp_path):
     fired = engine.evaluate_probes()
     assert len(fired) == 1
     assert "坏服务" in fired[0]["message"]
+
+
+def test_probe_alert_not_repeated_while_still_down(tmp_path):
+    """持续失败只报一次，别每 2 分钟刷一条。"""
+    from nekohub.rules import RuleEngine
+
+    db = tmp_path / "watch.db"
+    add_probe(db, "坏服务", "http://127.0.0.1:1/", interval_seconds=5, timeout=1)
+    runner = ProbeRunner(db, interval=5)
+    runner.run_once()
+    engine = RuleEngine(db, cooldown=0)
+    assert len(engine.evaluate_probes()) == 1
+    runner.run_once()
+    runner.run_once()
+    assert engine.evaluate_probes() == []
+    engine2 = RuleEngine(db, cooldown=0)  # 重启后也不该重复
+    assert engine2.evaluate_probes() == []
+
+
+def test_probe_alert_fires_again_after_recovery(tmp_path):
+    """恢复过（窗口外有正常样本）之后再失败，算新的一次故障，应该再报。"""
+    from nekohub.rules import RuleEngine
+
+    db = tmp_path / "watch.db"
+    add_probe(db, "坏服务", "http://127.0.0.1:1/", interval_seconds=5, timeout=1)
+    t = time.time()
+    conn = connect(db)
+    try:
+        for ts, ok in ((t - 200, 1), (t - 10, 0), (t - 5, 0)):
+            conn.execute(
+                "INSERT INTO probe_samples(probe_id, ts, status, ok, latency_ms, error) "
+                "VALUES(1, ?, ?, ?, 3.0, '')",
+                (ts, 200 if ok else 0, ok),
+            )
+        conn.execute(
+            "INSERT INTO metrics(ts, kind, value, labels) VALUES(?,?,?,?)",
+            (t - 300, "probe:1:status", 1.0, "{}"),
+        )
+    finally:
+        conn.close()
+    fired = RuleEngine(db, cooldown=0).evaluate_probes()
+    assert len(fired) == 1
+    assert "最近" in fired[0]["message"]
